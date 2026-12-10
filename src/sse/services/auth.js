@@ -1,6 +1,6 @@
 import { getProviderConnections, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getModelLockKey, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
@@ -113,23 +113,37 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     });
 
     if (availableConnections.length === 0) {
-      // Find earliest persistent lock or lazy Antigravity quota-cache reset for retry timing.
-      const lockedConns = connections.filter(c => isModelLockActive(c, model));
-      const expiries = lockedConns.map(c => getEarliestModelLockUntil(c)).filter(Boolean);
+      let confirmedThrottle = false;
+      let earliest;
       if (isAntigravity && model && antigravityQuotaCache) {
-        connections.forEach((c) => {
-          const connQuotas = antigravityQuotaCache.get(c.id);
-          const quota = getAntigravityModelQuota(connQuotas, model) || connQuotas?.[model];
-          const resetAt = quota?.resetAt;
-          if (resetAt && new Date(resetAt).getTime() > Date.now()) expiries.push(resetAt);
-        });
+        const now = Date.now();
+        let next = Infinity;
+        confirmedThrottle = true;
+        for (const c of connections) {
+          const quotas = antigravityQuotaCache.get(c.id);
+          const quota = getAntigravityModelQuota(quotas, model);
+          const reset = quota?.remainingPercentage <= 0 ? Date.parse(quota.resetAt) : NaN;
+          let until = reset > now ? reset : 0;
+          const key = c[getModelLockKey(model)] ? getModelLockKey(model) : MODEL_LOCK_ALL;
+          const lock = Date.parse(c[key]);
+          if (lock > now) {
+            if (c[`throttle_${key}`] !== c[key]) confirmedThrottle = false;
+            until = Math.max(until, lock);
+          }
+          if (until) next = Math.min(next, until);
+          else confirmedThrottle = false;
+        }
+        earliest = Number.isFinite(next) ? new Date(next).toISOString() : null;
+      } else {
+        earliest = connections.filter(c => isModelLockActive(c, model))
+          .map(c => getEarliestModelLockUntil(c)).filter(Boolean).sort()[0];
       }
-      const earliest = expiries.sort()[0] || null;
       if (earliest) {
-        const earliestConn = lockedConns[0];
+        const earliestConn = connections.find(c => isModelLockActive(c, model));
         log.warn("AUTH", `${provider} | all ${connections.length} accounts locked for ${model || "all"} (${formatRetryAfter(earliest)}) | lastError=${earliestConn?.lastError?.slice(0, 50)}`);
         return {
           allRateLimited: true,
+          confirmedThrottle,
           retryAfter: earliest,
           retryAfterHuman: formatRetryAfter(earliest),
           lastError: earliestConn?.lastError || null,
@@ -276,6 +290,9 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
+    ...(provider && resolveProviderId(provider) === "antigravity"
+      ? { [`throttle_${getModelLockKey(model)}`]: status === 429 ? lockUpdate[getModelLockKey(model)] : null }
+      : {}),
     testStatus: "unavailable",
     lastError: reason,
     errorCode: status,

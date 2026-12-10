@@ -1,0 +1,12 @@
+▲ Next.js 16.4.6
+- Local:         http://127.0.0.1:8782
+- Network:       http://127.0.0.1:8782
+✓ Ready in 0ms
+✓ Running next.config took 6ms
+(node:90196) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/__CODING/personal/__my-vault/tmp/9router-egress-release/.fatih-agentic/9router/runtime/app/src/sse/services/backgroundTokenRefresh.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to D:\__CODING\personal\__my-vault\tmp\9router-egress-release\.fatih-agentic\9router\runtime\app\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[DB] Driver: better-sqlite3 | file: D:\__CODING\personal\__my-vault\tmp\9router-quota-1855aa4\tests\smoke-86916\data\db\data.sqlite
+[DB][migrate] applied #1 initial
+[07:53:54] ⚠️  [AUTH] Missing API key (requireApiKey=true)

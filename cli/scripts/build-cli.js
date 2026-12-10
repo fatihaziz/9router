@@ -202,7 +202,7 @@ function buildCliPackage() {
   // Step 1: Build app with Next.js (workspace tracing root → traced node_modules in standalone).
   console.log("1️⃣  Building Next.js app...");
   try {
-    execSync("npm run build", {
+    execSync("bun run build", {
       stdio: "inherit",
       cwd: appDir,
       env: {

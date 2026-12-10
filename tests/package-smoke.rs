@@ -1,0 +1,21 @@
+//! ```cargo
+//! [dependencies]
+//! reqwest={version="0.12",default-features=false,features=["blocking","json"]}
+//! serde_json="1"
+//! rusqlite={version="0.32",features=["bundled"]}
+//! ```
+use std::{fs,io,net::TcpListener,path::PathBuf,process::{Command,Child,Stdio},time::{Duration,Instant},thread::sleep};use serde_json::{json,Value};use reqwest::blocking::Client;use rusqlite::{Connection,params};use std::os::windows::process::CommandExt;
+struct Owned(Child);impl Drop for Owned{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+fn main()->Result<(),Box<dyn std::error::Error>>{
+let cwd=std::env::current_dir()?;let root=cwd.ancestors().nth(2).unwrap().join("9router-egress-release/.fatih-agentic/9router/runtime");
+let home=cwd.join(format!("smoke-{}",std::process::id()));fs::create_dir(&home)?;let data=home.join("data");fs::create_dir(&data)?;
+let port=TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();let base=format!("http://127.0.0.1:{port}");let mut cmd=Command::new(root.join("node.exe"));cmd.env_clear();
+for k in ["SystemRoot","WINDIR","TEMP","TMP"]{if let Some(v)=std::env::var_os(k){cmd.env(k,v);}}for k in ["APPDATA","LOCALAPPDATA","HOME","USERPROFILE"]{cmd.env(k,&home);}
+let log=fs::File::create(home.join("router.log"))?;let mut p=Owned(cmd.env("HOSTNAME","127.0.0.1").env("PORT",port.to_string()).env("DATA_DIR",&data).env("BASE_URL",&base).env("NEXT_PUBLIC_BASE_URL",&base).env("NODE_ENV","production").env("NEXT_TELEMETRY_DISABLED","1").env("INITIAL_PASSWORD","synthetic-fixture-only").env("NODE_PATH",std::env::join_paths([root.join("node_modules"),root.join("app/node_modules")])?).arg("custom-server.js").current_dir(root.join("app")).stdin(Stdio::null()).stderr(log.try_clone()?).stdout(log).creation_flags(0x08000000).spawn()?);
+let client=Client::builder().no_proxy().timeout(Duration::from_secs(10)).build()?;let until=Instant::now()+Duration::from_secs(30);while !client.get(format!("{base}/api/health")).send().is_ok_and(|r|r.status().is_success()){if Instant::now()>until||p.0.try_wait()?.is_some(){return Err(format!("staged listener failed; {}",home.display()).into())}sleep(Duration::from_millis(100));}
+let login=client.post(format!("{base}/api/auth/login")).json(&json!({"password":"synthetic-fixture-only"})).send()?.error_for_status()?;
+let cookie=login.headers().get("set-cookie").ok_or(io::Error::other("fixture login missing cookie"))?.to_str()?.split(';').next().unwrap();
+let minted:Value=client.post(format!("{base}/api/keys")).header("cookie",cookie).json(&json!({"name":"smoke-only"})).send()?.error_for_status()?.json()?;
+let key=minted["key"].as_str().ok_or(io::Error::other("fixture key unavailable"))?;
+let post=|exclude:bool|{let mut r=client.post(format!("{base}/v1/chat/completions")).bearer_auth(key).json(&json!({"model":"ag/gemini-fixture","messages":[{"role":"user","content":"synthetic"}]}));if exclude{r=r.header("x-9router-exclude-provider","antigravity");}r.send()};let blocked=post(true)?;let status=blocked.status().as_u16();let msg=blocked.text()?;if status!=403||!msg.contains("Provider excluded by client policy"){return Err(format!("unexpected excluded response {status}: {msg}").into())}
+let db=Connection::open_with_flags(data.join("db/data.sqlite"),rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;let deadline:String=db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','+15 minutes')",[],|r|r.get(0))?;let payload=json!({"modelLock_gemini-fixture":deadline,"throttle_modelLock_gemini-fixture":deadline,"errorCode":429});db.execute("INSERT INTO providerConnections(id,provider,authType,priority,isActive,data,createdAt,updatedAt) VALUES('smoke-only','antigravity','oauth',1,1,?,datetime('now'),datetime('now'))",params![payload.to_string()])?;let r=post(false)?;let status=r.status().as_u16();let retry:u32=r.headers().get("retry-after").ok_or(io::Error::other("missing retry-after"))?.to_str()?.parse()?;let body:Value=r.json()?;assert_eq!(status,429,"{body}");assert!((895..=900).contains(&retry));assert_eq!(body["error"]["code"],"rate_limit_exceeded");println!("Packaged HTTP: excluded→403, synthetic persistent throttle→429, Retry-After={retry}; isolated data, no provider credentials.");drop(db);drop(p);let _=PathBuf::from(home);Ok(())}

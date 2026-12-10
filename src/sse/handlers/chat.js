@@ -159,6 +159,7 @@ export async function handleChat(request, clientRawRequest = null) {
             body: b,
             models: m,
             routerModel: comboCfg.routerModel,
+            excludedProvider: request?.headers?.get("x-9router-exclude-provider"),
             log,
           })
         : null,
@@ -254,6 +255,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               body: b,
               models: m,
               routerModel: comboCfg.routerModel,
+              excludedProvider: request?.headers?.get("x-9router-exclude-provider"),
               log,
             })
           : null,
@@ -264,6 +266,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  if (provider === "antigravity" && request?.headers.get("x-9router-exclude-provider") === provider) {
+    return errorResponse(403, "Provider excluded by client policy");
+  }
 
   // Routing shown in the unified "▶" line (client model → provider/model)
 
@@ -282,8 +287,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
       if (credentials?.allRateLimited) {
-        const errorMsg = lastError || credentials.lastError || "Unavailable";
-        const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
+        const errorMsg = lastError || credentials.lastError || (credentials.confirmedThrottle ? "Rate limit exceeded" : "Unavailable");
+        const status = credentials.confirmedThrottle ? HTTP_STATUS.RATE_LIMITED : HTTP_STATUS.SERVICE_UNAVAILABLE;
         log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
         return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
       }

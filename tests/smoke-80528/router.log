@@ -1,0 +1,18 @@
+node:fs:2749
+    const out = binding.lstat(base, false, undefined, true /* throwIfNoEntry */);
+                        ^
+
+Error: EISDIR: illegal operation on a directory, lstat 'D:'
+    at Object.realpathSync (node:fs:2749:25)
+    at toRealPath (node:internal/modules/helpers:61:13)
+    at Function._findPath (node:internal/modules/cjs/loader:746:22)
+    at resolveMainPath (node:internal/modules/run_main:39:23)
+    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:163:20)
+    at node:internal/main/run_main_module:36:49 {
+  errno: -4068,
+  code: 'EISDIR',
+  syscall: 'lstat',
+  path: 'D:'
+}
+
+Node.js v22.22.2
